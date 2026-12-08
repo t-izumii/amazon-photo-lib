@@ -1,7 +1,7 @@
 /** 削除と移動の記録。手で戻すときの手がかりにする */
 import { getItem, KEYS, setItem } from './storage';
 
-export type OpKind = 'trash' | 'restore' | 'move';
+export type OpKind = 'trash' | 'restore' | 'move' | 'album-add';
 
 export interface OpLogEntry {
   op: OpKind;
@@ -9,7 +9,7 @@ export interface OpLogEntry {
   name: string;
   /** 元のフォルダ（分かるとき） */
   fromParent?: string;
-  /** 移動先（move のとき） */
+  /** 移動先（move のとき）、追加先のアルバム（album-add のとき） */
   toParent?: string;
   /** ISO 8601 */
   at: string;

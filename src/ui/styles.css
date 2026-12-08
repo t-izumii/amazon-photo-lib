@@ -783,3 +783,12 @@
   cursor: pointer;
   line-height: 1;
 }
+
+/* ---------------------------------------------------------- アルバム名の入力 */
+
+.ap-field {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}

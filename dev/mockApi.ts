@@ -61,6 +61,10 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
+/** アルバムID → 入っている写真のID（確認用に window.__mockAlbums で見られる） */
+export const albums = new Map<string, string[]>();
+(globalThis as { __mockAlbums?: unknown }).__mockAlbums = albums;
+
 function children(id: string, foldersOnly: boolean): DriveNode[] {
   return [...nodes.values()].filter((n) => n.parents.includes(id) && n.status === 'AVAILABLE' && (!foldersOnly || n.kind === 'FOLDER'));
 }
@@ -112,6 +116,25 @@ export async function mockFetch(input: string, init?: RequestInit): Promise<Resp
       else errorMap[id] = 404;
     }
     return json({ errorMap }, 202);
+  }
+  if (method === 'POST' && path === '/nodes' && body.kind === 'VISUAL_COLLECTION') {
+    const album = add(body.name, 'FOLDER', null, { kind: 'VISUAL_COLLECTION' });
+    albums.set(album.id, []);
+    return json(album, 201);
+  }
+  if (method === 'PATCH' && (m = /^\/nodes\/([^/]+)\/children$/.exec(path)) && body.op === 'add') {
+    const members = albums.get(m[1]);
+    if (!members) return json({ code: 'NODE_NOT_FOUND', message: 'ITEM_DOES_NOT_EXIST' }, 404);
+    // 実際の返し方は未確認。ゴミ箱と同じく、見つからない ID は errorMap に入れる
+    const errorMap: Record<string, number> = {};
+    for (const v of body.value as string[]) {
+      const id = v.includes(':') ? v.split(':')[1] : v;
+      if (nodes.has(id)) members.push(id);
+      else errorMap[v] = 404;
+    }
+    // 作成後はアルバムの画面へ移ってページが読み直されるので、確認用に sessionStorage にも残す
+    sessionStorage.setItem('mockAlbums', JSON.stringify([...albums].map(([id, ids]) => ({ id, name: nodes.get(id)?.name, ids }))));
+    return json(Object.keys(errorMap).length ? { errorMap } : {});
   }
   if (method === 'POST' && (m = /^\/nodes\/([^/]+)\/children$/.exec(path)) && !nodes.has(m[1])) {
     return json({ code: 'NODE_NOT_FOUND', message: 'ITEM_DOES_NOT_EXIST' }, 404);

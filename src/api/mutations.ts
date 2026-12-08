@@ -1,13 +1,14 @@
 /**
- * 書き込み系。使うのは「ゴミ箱へ移動」「ゴミ箱から戻す」「フォルダ間の移動」の3つだけ。
+ * 書き込み系。使うのは「ゴミ箱へ移動」「ゴミ箱から戻す」「フォルダ間の移動」と、
+ * アルバム作成画面での「アルバムの作成」「アルバムへの写真の追加」だけ。
  * ゴミ箱からの完全削除とアップロードは実装しない。
  *
  * ユーザーが確認ダイアログで決定したときだけ呼ぶこと（自動・定期では呼ばない）。
  */
 import { appendOpLog, type OpLogEntry } from '../core/oplog';
 import { getNode, isAbortError, request } from './client';
-import { BASE_BODY, PATHS, STATUS_AVAILABLE, STATUS_TRASH, TRASH_CONFLICT_RESOLUTION } from './endpoints';
-import { HttpError, RequestTimeoutError, type DriveNode } from './types';
+import { ALBUM, BASE_BODY, PATHS, STATUS_AVAILABLE, STATUS_TRASH, TRASH_CONFLICT_RESOLUTION } from './endpoints';
+import { HttpError, parseSingleNode, RequestTimeoutError, type DriveNode } from './types';
 
 /** 1回の操作の上限 */
 export const MAX_ITEMS_PER_OPERATION = 500;
@@ -19,6 +20,8 @@ export interface MutationTarget {
   name: string;
   /** 今いるフォルダ（記録と移動に使う） */
   parentId?: string;
+  /** 所有者（アルバムへの追加で「所有者ID:ノードID」の形にするのに使う） */
+  ownerId?: string;
 }
 
 export type MutationKind =
@@ -244,4 +247,89 @@ export function describeError(e: unknown): string {
   if (e instanceof RequestTimeoutError) return '応答がありませんでした（状態を確かめても結果が分かりませんでした）';
   if (e instanceof Error) return e.message;
   return String(e);
+}
+
+// ---------------------------------------------------------------- アルバム
+
+/** アルバムを作る。元の画面の createAlbum() と同じく POST /nodes に kind: VISUAL_COLLECTION を送る */
+export async function createAlbum(name: string, signal?: AbortSignal): Promise<DriveNode> {
+  const res = await request(PATHS.nodes, {
+    method: 'POST',
+    signal,
+    body: { kind: ALBUM.kind, name, ...BASE_BODY },
+  });
+  return parseSingleNode(res, 'アルバムの作成');
+}
+
+/** アルバムへ追加するときの ID。元の画面と同じく、所有者が分かれば「所有者ID:ノードID」にする */
+export function albumItemId(t: MutationTarget): string {
+  return t.ownerId ? `${t.ownerId}:${t.id}` : t.id;
+}
+
+/**
+ * 写真をアルバムへ追加する。元の画面と同じく 25 件ずつ、1つずつ順に送る。
+ * 応答の errorMap に入っている ID は失敗にする（ゴミ箱と同じ返し方を想定）。
+ * 結果が分からない失敗（タイムアウトなど）は、その 25 件を失敗として知らせ、自動では送り直さない
+ * （同じ写真を重ねて追加しないように。アルバムを開けば入ったかどうか確かめられる）。
+ */
+export async function addToAlbum(albumId: string, targets: MutationTarget[], opts: RunBatchOptions = {}): Promise<BatchResult> {
+  if (targets.length > MAX_ITEMS_PER_OPERATION) throw new TooManyItemsError(targets.length);
+  const result: BatchResult = { succeeded: [], failed: [], skipped: [], aborted: false };
+  const log: OpLogEntry[] = [];
+  let done = 0;
+  opts.onProgress?.({ done, total: targets.length });
+
+  for (let i = 0; i < targets.length; i += ALBUM.addBatchSize) {
+    if (opts.signal?.aborted) {
+      result.aborted = true;
+      break;
+    }
+    const chunk = targets.slice(i, i + ALBUM.addBatchSize);
+    try {
+      const res = await request(PATHS.albumChildren(albumId), {
+        method: 'PATCH',
+        signal: opts.signal,
+        body: { op: 'add', value: chunk.map(albumItemId), ...BASE_BODY },
+      });
+      const errors = errorMapOf(res);
+      for (const t of chunk) {
+        const code = errors[albumItemId(t)] ?? errors[t.id];
+        if (code === undefined) {
+          result.succeeded.push(t);
+          log.push({ op: 'album-add', id: t.id, name: t.name, toParent: albumId, at: new Date().toISOString() });
+          opts.onItemDone?.(t, 'ok');
+        } else {
+          result.failed.push({ target: t, message: describeError(new HttpError(typeof code === 'number' ? code : 0, '')) });
+          opts.onItemDone?.(t, 'failed');
+        }
+      }
+    } catch (e) {
+      if (isAbortError(e)) {
+        result.aborted = true;
+        break;
+      }
+      const message = isUnknownOutcome(e)
+        ? `${describeError(e)}。アルバムに入ったかどうかは、アルバムを開いて確かめてください`
+        : describeError(e);
+      for (const t of chunk) {
+        result.failed.push({ target: t, message });
+        opts.onItemDone?.(t, 'failed');
+      }
+    }
+    done += chunk.length;
+    opts.onProgress?.({ done, total: targets.length });
+  }
+  await appendOpLog(log);
+  return result;
+}
+
+/** 応答の errorMap（ID → 状態コード）。なければ空 */
+function errorMapOf(res: unknown): Record<string, unknown> {
+  if (res === null || typeof res !== 'object' || !('errorMap' in res)) return {};
+  const map = (res as { errorMap: unknown }).errorMap;
+  if (map === null || typeof map !== 'object') {
+    console.warn('[amazon-photos-ext] アルバムへの追加の errorMap が想定と違う形です', map);
+    return {};
+  }
+  return map as Record<string, unknown>;
 }

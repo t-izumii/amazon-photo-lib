@@ -15,6 +15,7 @@ import { getItem, KEYS, setItem } from '../../core/storage';
 import { FilterBar, type FilterCounts } from '../../ui/FilterBar';
 import { LibraryView } from '../../ui/LibraryView';
 import { Shell, SizePicker, useHeaderBottom } from '../../ui/Shell';
+import { useAlbumCreateMode } from '../albumMode';
 import { headerBottom } from '../mount';
 import { navigateInPage } from '../navigate';
 
@@ -25,6 +26,8 @@ const INDEX_OLDEST_YEAR = 1990;
 
 export function PhotosApp({ onFatal }: { onFatal: (e: unknown) => void }) {
   const top = useHeaderBottom(headerBottom);
+  // 元の画面の「アルバムを作成する」の選択モード（URL は /photos/all のまま）
+  const albumCreate = useAlbumCreateMode();
   const [filter, setFilter] = useState<FilterMode>('all');
   const [pairFilter, setPairFilter] = useState<PairFilter>('all');
   const [sizeKey, setSizeKey] = useState<ThumbSizeKey>('M');
@@ -154,6 +157,7 @@ export function PhotosApp({ onFatal }: { onFatal: (e: unknown) => void }) {
         }}
       />
       {filter !== 'all' && <SizePicker value={sizeKey} onChange={changeSize} />}
+      {albumCreate && <span class="ap-muted">アルバム作成中：RAW / JPG で絞り込んで選び、下の「アルバムを作成…」で作れます</span>}
       {filter !== 'all' && extensionFilterState() === false && <span class="ap-muted" title="内部APIで拡張子の条件が使えなかったため、写真を新しい順に読みながら絞り込んでいます">（手元で絞り込み中）</span>}
     </>
   );
@@ -189,6 +193,7 @@ export function PhotosApp({ onFatal }: { onFatal: (e: unknown) => void }) {
               )
             }
             rawBasesForPairSelect={index?.rawBases}
+            albumCreate={albumCreate}
           />
         ) : undefined
       }

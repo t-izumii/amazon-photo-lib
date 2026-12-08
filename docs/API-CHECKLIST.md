@@ -25,6 +25,9 @@
 | フォルダ間の移動 | **確認済み（実データ）**：成功すると **HTTP 200** と移動したノードが返り、`parents` は移動先だけになる（元の親は外れる）。元の画面の `moveChild()` は `POST /drive/v1/nodes/{移動先}/children` にボディ `{ childId, toParent, fromParent }` を送る（旧 API の資料にない `toParent` もボディに入れている）。存在しない `childId` では 404 `NODE_NOT_FOUND`。元の画面は5件ずつ並べて送っている | `PATHS.moveInto`、`api/mutations.ts` の `sendMove` |
 | 書き込みのときの追加ヘッダー | **確認済み**：`x-amzn-sessionid` だけで通る。付けないと 401（`No Auth Method Provided`）。CSRF トークンは求められなかった。元の画面は `x-amz-clouddrive-appid` と `Accept-Language` も付けている | `api/client.ts` |
 | ゴミ箱の一覧 | 確認済み：`GET /drive/v1/trash` で `{count, data}` が返る（拡張では使っていない） | — |
+| アルバムの作成 | **形は元の画面のコードで確認、実データは未確認**：元の画面の `createAlbum()` は `POST /drive/v1/nodes` に `{ kind:'VISUAL_COLLECTION', name }` を送り、応答のノードの `id` を使う | `api/mutations.ts` の `createAlbum` |
+| アルバムへの写真の追加 | **形は元の画面のコードで確認、実データは未確認**：元の画面の `AddToAlbum` は `PATCH /drive/v1/nodes/{アルバムID}/children` に `{ op:'add', value:['所有者ID:ノードID', …] }` を 25 件ずつ、1つずつ順に送る。応答の形は未確認なので、ゴミ箱と同じく `errorMap` があればその ID を失敗にしている | `api/mutations.ts` の `addToAlbum` |
+| アルバム作成の画面 | **確認済み**：アルバム一覧の「アルバムを作成する」を押すと、URL は `/photos/all` のまま、ヘッダーが `header.selection-header` に変わり、`button[name="add-selected-to-album"]`（文言「アルバムを作成する」）が出る。アルバムの画面は `/photos/album/{アルバムID}` | `ALBUM_SELECT_MODE`、`PAGE_URLS.albumUrl` |
 | 移動先に同じ名前があるとき | **判断の仕方は確認済み**：元の画面は、失敗した応答の本文の `code` が `NAME_ALREADY_EXISTS` なら同名衝突として扱う（状態コードは見ていない）。拡張も `code` で判断し、本文が読めないときだけ 409 で判断する。実際に衝突させたときの状態コードは未確認 | `api/mutations.ts` の `isNameConflict` |
 | フォルダのゴミ箱 | 未確認：`recurse:'true'` で中身ごと入る前提。保持期間も未確認 | — |
 | 削除・移動後の元の画面 | 未確認：自動では更新されない前提で「元の画面を再読み込み」ボタンを出す | `ui/LibraryView.tsx` |

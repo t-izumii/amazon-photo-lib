@@ -1,17 +1,22 @@
 /**
- * グリッド・選択・全画面プレビュー・削除・移動をまとめた画面。
+ * グリッド・選択・全画面プレビュー・削除・移動・アルバムの作成をまとめた画面。
  * フォルダ画面と写真タブ（RAW/JPG の重ね表示）で共通に使う。
+ * 写真タブが元の画面の「アルバムを作成する」の選択モードのときは、ゴミ箱の代わりにアルバムの作成を出す。
  * データの読み込みと絞り込みは呼び出し側（pages/*）が持つ。
  */
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { countChildren } from '../api/client';
+import { ALBUM, PAGE_URLS } from '../api/endpoints';
 import {
+  addToAlbum,
+  createAlbum,
   MAX_ITEMS_PER_OPERATION,
   runBatch,
   type BatchProgress,
   type BatchResult,
   type MutationKind,
   type MutationTarget,
+  type RunBatchOptions,
 } from '../api/mutations';
 import type { DriveNode } from '../api/types';
 import { isFolder } from '../api/types';
@@ -55,12 +60,15 @@ interface Props {
   onRestored: (nodes: DriveNode[]) => void;
   /** 「RAWとペアのJPGだけ選択」で使う RAW の名前（ライブラリ全体の索引があるとき） */
   rawBasesForPairSelect?: ReadonlySet<string>;
+  /** 元の画面がアルバム作成の選択モード。ゴミ箱の代わりに「アルバムを作成…」を出す */
+  albumCreate?: boolean;
 }
 
 type Pending =
   | { kind: 'trash'; nodes: DriveNode[]; fromLightbox?: boolean }
   | { kind: 'pick'; nodes: DriveNode[] }
-  | { kind: 'move'; nodes: DriveNode[]; dest: FolderRef };
+  | { kind: 'move'; nodes: DriveNode[]; dest: FolderRef }
+  | { kind: 'album'; nodes: DriveNode[] };
 
 interface Running {
   title: string;
@@ -80,6 +88,7 @@ export function LibraryView(props: Props) {
   const [folderCount, setFolderCount] = useState<number | 'loading' | 'error' | undefined>();
   const [running, setRunning] = useState<Running | null>(null);
   const [toast, setToast] = useState<ToastData | null>(null);
+  const [albumName, setAlbumName] = useState<string>(ALBUM.defaultName);
   const byId = useRef(new Map<string, DriveNode>());
   const rootRef = useRef<HTMLDivElement>(null);
   const returnFocusTo = useRef<string | null>(null);
@@ -112,7 +121,7 @@ export function LibraryView(props: Props) {
 
   const nodesOf = (ids: Iterable<string>) => [...ids].map((id) => byId.current.get(id)).filter((n): n is DriveNode => !!n);
   const toTargets = (nodes: DriveNode[]): MutationTarget[] =>
-    nodes.map((n) => ({ id: n.id, name: n.name, parentId: folder?.id ?? n.parents[0] }));
+    nodes.map((n) => ({ id: n.id, name: n.name, parentId: folder?.id ?? n.parents[0], ownerId: n.ownerId ?? props.ownerId }));
 
   const checkLimit = (n: number) => {
     if (n <= MAX_ITEMS_PER_OPERATION) return true;
@@ -125,6 +134,13 @@ export function LibraryView(props: Props) {
   const askTrash = (nodes: DriveNode[], fromLightbox = false) => {
     if (nodes.length === 0 || !checkLimit(nodes.length)) return;
     setPending({ kind: 'trash', nodes, fromLightbox });
+  };
+
+  const askAlbum = (nodes: DriveNode[]) => {
+    const files = nodes.filter((n) => !isFolder(n));
+    if (files.length === 0 || !checkLimit(files.length)) return;
+    setAlbumName(ALBUM.defaultName);
+    setPending({ kind: 'album', nodes: files });
   };
 
   const askMove = (nodes: DriveNode[]) => {
@@ -146,7 +162,7 @@ export function LibraryView(props: Props) {
   // フォルダを含むときは中の件数を数える
   useEffect(() => {
     setFolderCount(undefined);
-    if (!pending || pending.kind === 'pick') return;
+    if (!pending || pending.kind === 'pick' || pending.kind === 'album') return;
     const folders = pending.nodes.filter(isFolder);
     if (folders.length === 0) return;
     const ctrl = new AbortController();
@@ -159,7 +175,12 @@ export function LibraryView(props: Props) {
 
   // ---------------------------------------------------------- 実行
 
-  const execute = async (kind: MutationKind, nodes: DriveNode[], title: string): Promise<BatchResult> => {
+  /** 進捗ダイアログを出して処理する。失敗や中断があれば、閉じるまで結果を見せる */
+  const runWithProgress = (
+    title: string,
+    nodes: DriveNode[],
+    run: (opts: Pick<RunBatchOptions, 'signal' | 'onProgress'>) => Promise<BatchResult>,
+  ): Promise<BatchResult> => {
     const ctrl = new AbortController();
     return new Promise<BatchResult>((resolve) => {
       let finished: BatchResult | null = null;
@@ -168,13 +189,7 @@ export function LibraryView(props: Props) {
         if (finished) resolve(finished);
       };
       setRunning({ title, progress: { done: 0, total: nodes.length }, result: null, ctrl, onClose: close });
-      runBatch(kind, toTargets(nodes), {
-        signal: ctrl.signal,
-        onProgress: (p) => setRunning((r) => (r ? { ...r, progress: p } : r)),
-        onItemDone: (t, outcome) => {
-          if (outcome === 'ok' && kind.op !== 'restore') props.onRemoved([t.id]);
-        },
-      })
+      run({ signal: ctrl.signal, onProgress: (p) => setRunning((r) => (r ? { ...r, progress: p } : r)) })
         .catch((e): BatchResult => ({
           succeeded: [],
           failed: nodes.map((n) => ({ target: { id: n.id, name: n.name }, message: e instanceof Error ? e.message : String(e) })),
@@ -188,6 +203,32 @@ export function LibraryView(props: Props) {
           else setRunning((r) => (r ? { ...r, result } : r));
         });
     });
+  };
+
+  const execute = (kind: MutationKind, nodes: DriveNode[], title: string): Promise<BatchResult> =>
+    runWithProgress(title, nodes, (opts) =>
+      runBatch(kind, toTargets(nodes), {
+        ...opts,
+        onItemDone: (t, outcome) => {
+          if (outcome === 'ok' && kind.op !== 'restore') props.onRemoved([t.id]);
+        },
+      }),
+    );
+
+  /** アルバムを作って写真を入れ、できたらそのアルバムの画面を開く（元の画面の選択モードも抜ける） */
+  const doAlbum = async (nodes: DriveNode[], name: string) => {
+    setPending(null);
+    const created: { album?: DriveNode } = {};
+    const result = await runWithProgress(`アルバム「${name}」を作成しています`, nodes, async (opts) => {
+      created.album = await createAlbum(name, opts.signal);
+      return addToAlbum(created.album.id, toTargets(nodes), opts);
+    });
+    setSelection(sel.clear());
+    const album = created.album;
+    if (!album) return;
+    const open = () => location.assign(PAGE_URLS.albumUrl(album.id));
+    if (result.succeeded.length > 0) open();
+    else showToast({ message: `アルバム「${name}」は作成しましたが、写真を追加できませんでした`, actions: [{ label: 'アルバムを開く', onClick: open }], duration: 0 });
   };
 
   const doTrash = async (nodes: DriveNode[]) => {
@@ -248,7 +289,8 @@ export function LibraryView(props: Props) {
       {selection.ids.size > 0 && (
         <SelectionBar
           count={selection.ids.size}
-          onDelete={() => askTrash(selectedNodes())}
+          onDelete={props.albumCreate ? undefined : () => askTrash(selectedNodes())}
+          onCreateAlbum={props.albumCreate ? () => askAlbum(selectedNodes()) : undefined}
           onMove={folder ? () => askMove(selectedNodes()) : undefined}
           onClear={() => setSelection(sel.clear())}
           onSelectAll={() => setSelection(sel.selectAll(orderedIds))}
@@ -268,7 +310,7 @@ export function LibraryView(props: Props) {
             setLightboxId(null);
           }}
           onOpenOriginal={props.onOpenOriginal}
-          onDelete={(n) => {
+          onDelete={props.albumCreate ? undefined : (n) => {
             // 削除後は次の1枚を出す
             const next = files[lightboxIndex + 1] ?? files[lightboxIndex - 1];
             askTrash([n], true);
@@ -314,6 +356,29 @@ export function LibraryView(props: Props) {
           <SummaryList s={summarize(pending.nodes)} folderContents={folderCount} />
           <p class="ap-muted">移動先：{[...pending.dest.pathNames, pending.dest.name].join(' / ')}</p>
           <p class="ap-muted">移動先に同じ名前のファイルがあるものはスキップし、最後に一覧で知らせます。</p>
+        </ConfirmDialog>
+      )}
+
+      {pending?.kind === 'album' && (
+        <ConfirmDialog
+          title={`${pending.nodes.length} 件で新しいアルバムを作成しますか？`}
+          confirmLabel="アルバムを作成"
+          confirmDisabled={albumName.trim() === ''}
+          onCancel={() => setPending(null)}
+          onConfirm={() => void doAlbum(pending.nodes, albumName.trim())}
+        >
+          <label class="ap-field">
+            <span>アルバム名</span>
+            <input
+              type="text"
+              class="ap-input"
+              value={albumName}
+              maxLength={256}
+              onInput={(e) => setAlbumName((e.currentTarget as HTMLInputElement).value)}
+            />
+          </label>
+          <SummaryList s={summarize(pending.nodes)} />
+          <p class="ap-muted">作成すると、新しいアルバムの画面を開きます。元の画面の選択はそのまま破棄されます。</p>
         </ConfirmDialog>
       )}
 

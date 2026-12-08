@@ -49,10 +49,34 @@ export const PATHS = {
   children: (id: string) => `/nodes/${enc(id)}/children`,
   /** 検索：GET /search（確認済み。レスポンスは {count, data, nextToken, aggregations, ...}） */
   search: '/search',
-  /** ゴミ箱：PATCH /trash { op: 'add' | 'remove', value: [ids] }（ライブラリと同じ形。未確認） */
+  /** ゴミ箱：PATCH /trash { op: 'add' | 'remove', value: [ids] }（確認済み。202 と errorMap が返る） */
   trash: '/trash',
-  /** 移動：POST /nodes/{移動先}/children { fromParent, childId }（旧API。未確認） */
+  /** 移動：POST /nodes/{移動先}/children { childId, toParent, fromParent }（確認済み） */
   moveInto: (toParentId: string) => `/nodes/${enc(toParentId)}/children`,
+  /**
+   * アルバムへの追加：PATCH /nodes/{アルバムID}/children { op: 'add', value: ['所有者ID:ノードID', ...] }
+   * （元の画面の bulkAddChildren() と同じ形。アルバムの作成は POST /nodes { kind: 'VISUAL_COLLECTION', name }）
+   */
+  albumChildren: (albumId: string) => `/nodes/${enc(albumId)}/children`,
+} as const;
+
+/** アルバム（元の画面の createAlbum() / AddToAlbum と同じ値） */
+export const ALBUM = {
+  kind: 'VISUAL_COLLECTION',
+  /** 元の画面は 25 件ずつ、1つずつ順に送っている */
+  addBatchSize: 25,
+  defaultName: '新しいアルバム',
+} as const;
+
+/**
+ * 元の画面の「アルバムを作成する」の選択モード（確認済み）。
+ * URL は /photos/all のままで、ヘッダーが選択用（header.selection-header）に変わり、
+ * name="add-selected-to-album" のボタンが出る。新しいアルバムのときはボタンの文言が「アルバムを作成する」。
+ * 既存のアルバムに追加するときは文言が変わるので、拡張は反応しない。
+ */
+export const ALBUM_SELECT_MODE = {
+  actionButton: 'button[name="add-selected-to-album"]',
+  newAlbumLabel: 'アルバムを作成',
 } as const;
 
 export const FILTERS = {
@@ -134,6 +158,8 @@ export const PAGE_URLS = {
   /** 1枚を開いている画面（拡張の UI は出さない） */
   galleryPattern: /\/gallery\//,
   folderUrl: (id: string) => `/photos/folders/${enc(id)}`,
+  /** アルバム：/photos/album/{アルバムID}（確認済み） */
+  albumUrl: (id: string) => `/photos/album/${enc(id)}`,
   photoUrl: (id: string, folderId?: string) =>
     folderId ? `/photos/folders/${enc(folderId)}/gallery/${enc(id)}` : `/photos/all/gallery/${enc(id)}`,
 } as const;
