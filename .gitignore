@@ -4,3 +4,7 @@ dist
 .DS_Store
 .capture-profile
 capture-result.json
+
+# Chrome の「拡張機能をパッケージ化」で作られるファイル（.pem は署名用の秘密鍵）
+*.crx
+*.pem
