@@ -1,0 +1,785 @@
+/* Shadow DOM の中だけに効く。Amazon 側の CSS とはぶつからない */
+:host {
+  all: initial;
+}
+
+.ap-root {
+  --ap-bg: #ffffff;
+  --ap-surface: #f4f5f7;
+  --ap-surface-2: #e9ebef;
+  --ap-text: #16191f;
+  --ap-muted: #5f6b7a;
+  --ap-border: #d5d9df;
+  --ap-accent: #0a66c2;
+  --ap-accent-text: #ffffff;
+  --ap-danger: #c62828;
+  --ap-raw: #6b3fa0;
+  --ap-jpg: #1f7a4a;
+  --ap-other: #5f6b7a;
+  --ap-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+  --ap-focus: 0 0 0 3px rgba(10, 102, 194, 0.45);
+
+  font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ap-text);
+}
+
+@media (prefers-color-scheme: dark) {
+  .ap-root {
+    --ap-bg: #15171b;
+    --ap-surface: #1f2228;
+    --ap-surface-2: #2a2e36;
+    --ap-text: #eef0f3;
+    --ap-muted: #9aa4b2;
+    --ap-border: #3a3f49;
+    --ap-accent: #4c9aff;
+    --ap-accent-text: #0b1220;
+    --ap-danger: #ff6b6b;
+    --ap-raw: #b48cf0;
+    --ap-jpg: #5ccf8f;
+    --ap-other: #9aa4b2;
+    --ap-shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
+  }
+}
+
+.ap-root *,
+.ap-root *::before,
+.ap-root *::after {
+  box-sizing: border-box;
+}
+
+.ap-root button {
+  font: inherit;
+  color: inherit;
+}
+
+.ap-root :focus-visible {
+  outline: none;
+  box-shadow: var(--ap-focus);
+}
+
+/* ---------------------------------------------------------- ツールバー */
+
+.ap-toolbar {
+  position: fixed;
+  right: 16px;
+  /* 重ね表示（.ap-overlay）より下に置く。重ね表示の中のダイアログやプレビューがツールバーも覆えるように */
+  z-index: 2147482980;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  margin-top: 4px;
+  max-width: calc(100vw - 32px);
+  overflow-x: auto;
+  background: var(--ap-bg);
+  border: 1px solid var(--ap-border);
+  border-radius: 10px;
+  box-shadow: var(--ap-shadow);
+}
+
+.ap-toolbar.is-overlay {
+  left: 0;
+  right: 0;
+  max-width: none;
+  margin-top: 0;
+  border-radius: 0;
+  border-width: 0 0 1px;
+  box-shadow: none;
+  padding: 0 16px;
+}
+
+.ap-filterbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ap-seg {
+  display: inline-flex;
+  border: 1px solid var(--ap-border);
+  border-radius: 8px;
+  overflow: hidden;
+  flex: none;
+}
+
+.ap-seg-btn {
+  border: 0;
+  background: transparent;
+  padding: 5px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ap-seg-btn + .ap-seg-btn {
+  border-left: 1px solid var(--ap-border);
+}
+
+.ap-seg-btn.is-on {
+  background: var(--ap-accent);
+  color: var(--ap-accent-text);
+}
+
+.ap-seg-small .ap-seg-btn {
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+.ap-counts {
+  color: var(--ap-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ap-pair-index {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.ap-muted {
+  color: var(--ap-muted);
+  font-size: 12px;
+}
+
+.is-error {
+  color: var(--ap-danger);
+}
+
+/* ---------------------------------------------------------- ボタン */
+
+.ap-btn {
+  border: 1px solid var(--ap-border);
+  background: var(--ap-surface);
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ap-btn:hover:not(:disabled) {
+  background: var(--ap-surface-2);
+}
+
+.ap-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ap-btn-small {
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+.ap-btn-primary {
+  background: var(--ap-accent);
+  border-color: var(--ap-accent);
+  color: var(--ap-accent-text);
+}
+
+.ap-btn-primary:hover:not(:disabled) {
+  background: var(--ap-accent);
+  filter: brightness(1.08);
+}
+
+.ap-btn-danger {
+  background: var(--ap-danger);
+  border-color: var(--ap-danger);
+  color: #fff;
+}
+
+.ap-btn-danger:hover:not(:disabled) {
+  background: var(--ap-danger);
+  filter: brightness(1.08);
+}
+
+/* ---------------------------------------------------------- 重ね表示とグリッド */
+
+.ap-overlay {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2147482990;
+  background: var(--ap-bg);
+}
+
+.ap-library,
+.ap-grid-scroll {
+  height: 100%;
+}
+
+.ap-grid-scroll {
+  position: relative;
+  overflow-y: auto;
+  padding: 6px;
+  overscroll-behavior: contain;
+}
+
+.ap-grid-inner {
+  position: relative;
+}
+
+.ap-grid-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+}
+
+.ap-grid-header {
+  position: absolute;
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 12px 4px 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ap-empty,
+.ap-loading {
+  text-align: center;
+  color: var(--ap-muted);
+  padding: 24px;
+  margin: 0;
+}
+
+.ap-tile {
+  position: relative;
+  flex: none;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--ap-surface);
+}
+
+.ap-tile-main {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.ap-tile.is-selected {
+  box-shadow: inset 0 0 0 3px var(--ap-accent);
+}
+
+.ap-tile.is-selected .ap-thumb-img {
+  transform: scale(0.9);
+  border-radius: 4px;
+}
+
+.ap-tile.is-drop {
+  box-shadow: inset 0 0 0 3px var(--ap-accent);
+  background: var(--ap-surface-2);
+}
+
+.ap-thumb-img {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  transition: transform 0.12s ease;
+}
+
+.ap-thumb-img img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ap-thumb-img.is-contain img {
+  object-fit: contain;
+}
+
+.ap-thumb-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ap-surface-2);
+  color: var(--ap-muted);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+
+.ap-video-mark {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ap-check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  cursor: pointer;
+  opacity: 0;
+  accent-color: var(--ap-accent);
+}
+
+.ap-tile:hover .ap-check,
+.ap-tile:focus-within .ap-check,
+.ap-tile.is-selected .ap-check {
+  opacity: 1;
+}
+
+.ap-badges {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 3px;
+  pointer-events: none;
+}
+
+.ap-badge {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 4px;
+  color: #fff;
+  background: var(--ap-other);
+}
+
+.ap-badge-raw {
+  background: var(--ap-raw);
+}
+
+.ap-badge-jpg {
+  background: var(--ap-jpg);
+}
+
+.ap-badge-pair {
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.ap-tile-name {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 14px 6px 4px;
+  font-size: 11px;
+  color: #fff;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.6));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.ap-tile:hover .ap-tile-name,
+.ap-tile:focus-within .ap-tile-name {
+  opacity: 1;
+}
+
+.ap-folder-card {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px;
+}
+
+.ap-folder-icon {
+  font-size: 40px;
+}
+
+.ap-folder-name {
+  max-width: 100%;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-all;
+}
+
+/* ---------------------------------------------------------- ライトボックス */
+
+.ap-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483200;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  background: rgba(0, 0, 0, 0.97);
+  color: #eef0f3;
+}
+
+.ap-lightbox:focus {
+  outline: none;
+}
+
+.ap-lightbox-stage {
+  position: relative;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 64px;
+}
+
+.ap-lightbox-stage > .ap-thumb-img {
+  width: 100%;
+  height: 100%;
+}
+
+.ap-lightbox-stage .ap-thumb-placeholder {
+  background: transparent;
+  color: #9aa4b2;
+  font-size: 24px;
+}
+
+.ap-lb-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 48px;
+  height: 72px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 36px;
+  cursor: pointer;
+}
+
+.ap-lb-nav:disabled {
+  opacity: 0.2;
+  cursor: default;
+}
+
+.ap-lb-prev {
+  left: 8px;
+}
+
+.ap-lb-next {
+  right: 8px;
+}
+
+.ap-lightbox-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 10px 16px;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.ap-lightbox-info dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0;
+  flex: 1;
+}
+
+.ap-lightbox-info dl div {
+  display: flex;
+  gap: 6px;
+}
+
+.ap-lightbox-info dt {
+  color: #9aa4b2;
+}
+
+.ap-lightbox-info dd {
+  margin: 0;
+}
+
+.ap-lb-count {
+  color: #9aa4b2;
+  font-variant-numeric: tabular-nums;
+}
+
+.ap-lightbox-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ap-lightbox .ap-btn:not(.ap-btn-danger) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #eef0f3;
+}
+
+/* ---------------------------------------------------------- 選択バー */
+
+.ap-selbar {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 2147483050;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  width: min(920px, calc(100vw - 32px));
+  overflow-x: auto;
+  background: var(--ap-bg);
+  border: 1px solid var(--ap-border);
+  border-radius: 12px;
+  box-shadow: var(--ap-shadow);
+}
+
+.ap-selbar-count {
+  font-weight: 600;
+  white-space: nowrap;
+  margin-right: 4px;
+}
+
+.ap-spacer {
+  flex: 1;
+}
+
+/* ---------------------------------------------------------- モーダル */
+
+.ap-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.ap-modal {
+  width: min(520px, 100%);
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  background: var(--ap-bg);
+  border-radius: 12px;
+  box-shadow: var(--ap-shadow);
+  padding: 18px 20px;
+}
+
+.ap-modal-title {
+  margin: 0 0 12px;
+  font-size: 16px;
+  font-weight: 700;
+  word-break: break-all;
+}
+
+.ap-modal-body {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.ap-modal-body p {
+  margin: 8px 0;
+}
+
+.ap-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.ap-summary {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.ap-summary div {
+  display: grid;
+  grid-template-columns: 7em 1fr;
+  gap: 8px;
+}
+
+.ap-summary dt {
+  color: var(--ap-muted);
+}
+
+.ap-summary dd {
+  margin: 0;
+}
+
+.ap-progress {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--ap-surface-2);
+  overflow: hidden;
+}
+
+.ap-progress-bar {
+  height: 100%;
+  background: var(--ap-accent);
+  transition: width 0.2s ease;
+}
+
+.ap-result-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  max-height: 240px;
+  overflow-y: auto;
+  word-break: break-all;
+}
+
+/* ---------------------------------------------------------- フォルダピッカー */
+
+.ap-picker {
+  width: min(600px, 100%);
+  height: min(640px, calc(100vh - 32px));
+}
+
+.ap-input {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--ap-border);
+  border-radius: 8px;
+  background: var(--ap-bg);
+  color: var(--ap-text);
+  font: inherit;
+}
+
+.ap-picker-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin-top: 10px;
+  border: 1px solid var(--ap-border);
+  border-radius: 8px;
+  padding: 6px;
+}
+
+.ap-picker-heading {
+  font-size: 12px;
+  color: var(--ap-muted);
+  margin: 6px 4px;
+  font-weight: 600;
+}
+
+.ap-picker-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.ap-picker-item:hover:not(:disabled) {
+  background: var(--ap-surface);
+}
+
+.ap-picker-item.is-chosen {
+  background: var(--ap-accent);
+  color: var(--ap-accent-text);
+}
+
+.ap-picker-item.is-chosen .ap-muted {
+  color: inherit;
+}
+
+.ap-picker-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ap-path {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 50%;
+}
+
+.ap-tree,
+.ap-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ap-tree-row {
+  display: flex;
+  align-items: center;
+}
+
+.ap-tree-toggle {
+  flex: none;
+  width: 24px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--ap-muted);
+}
+
+.ap-picker-chosen {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------- トースト */
+
+.ap-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  z-index: 2147483400;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #23272f;
+  color: #eef0f3;
+  box-shadow: var(--ap-shadow);
+}
+
+.ap-toast .ap-btn {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #eef0f3;
+}
+
+.ap-toast-close {
+  border: 0;
+  background: transparent;
+  color: #9aa4b2;
+  font-size: 18px;
+  cursor: pointer;
+  line-height: 1;
+}

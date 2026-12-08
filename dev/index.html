@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>確認用ページ（モック）</title>
+    <style>
+      body { margin: 0; font-family: system-ui, sans-serif; background: #fafafa; }
+      header { height: 60px; display: flex; align-items: center; gap: 16px; padding: 0 20px; background: #232f3e; color: #fff; }
+      header a { color: #fff; }
+      main { padding: 20px; }
+      .fake-list li { padding: 6px 0; border-bottom: 1px solid #ddd; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>確認用ページ（モックAPI）</strong>
+      <a href="/photos/all">写真タブ</a>
+      <a href="/photos/folders/n000000001">フォルダ（旅行）</a>
+      <a href="/photos/folders/n000000002">フォルダ（家族）</a>
+    </header>
+    <main>
+      <p>元の画面の代わりのダミーです。拡張の UI はこの上に重なります。</p>
+      <ul class="fake-list" id="fake"></ul>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

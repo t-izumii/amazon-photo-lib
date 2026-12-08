@@ -1,0 +1,6 @@
+node_modules
+dist
+*.log
+.DS_Store
+.capture-profile
+capture-result.json

@@ -1,0 +1,162 @@
+/**
+ * 内部APIのエンドポイントとパラメータ。仕様が変わったらここだけ直す。
+ *
+ * 2026-12-08 に amazon.co.jp の実際の通信（scripts/capture.mjs・auth-check.mjs）で読み取り系を確かめた。
+ * 「確認済み」と書いたものはそのとき確かめた値。書き込み系（ゴミ箱・移動）はまだ確かめていない（未確認）。
+ */
+
+/** API のベースパス。content script と同じオリジン（https://www.amazon.co.jp）から呼ぶ */
+export const DRIVE_BASE_PATH = '/drive/v1';
+
+/** すべての読み取り系リクエストに付ける共通パラメータ（ライブラリの base_params と同じ） */
+export const BASE_PARAMS: Readonly<Record<string, string>> = {
+  asset: 'ALL',
+  tempLink: 'false',
+  resourceVersion: 'V2',
+  ContentType: 'JSON',
+};
+
+/** 書き込み系の JSON ボディに足す共通フィールド */
+export const BASE_BODY: Readonly<Record<string, string>> = {
+  resourceVersion: 'V2',
+  ContentType: 'JSON',
+};
+
+/**
+ * 確認済み：x-amzn-sessionid がないと 401（No Auth Method Provided）になる。
+ * 値は Cookie の session-id と同じで、元の画面も同じ値を付けている。
+ * そのため session-id の Cookie だけを読み、同じオリジンへのリクエストのヘッダーに付ける。
+ * 値は保存も表示もせず、Amazon 以外には送らない。
+ * （元の画面は x-amz-clouddrive-appid も付けているが、なくても通ることを確認済み）
+ */
+export const SEND_SESSION_ID_HEADER = true;
+export const SESSION_ID_COOKIE = 'session-id';
+export const SESSION_ID_HEADER = 'x-amzn-sessionid';
+
+/**
+ * 1ページの最大件数（元の画面も 200 で取っている）。offset + limit は 9999 を超えられない（ライブラリのコメントより）。
+ * 検索は nextToken を返し、startToken に渡すと次のページが取れる（確認済み）ので、検索ではこちらを使う。
+ */
+export const PAGE_LIMIT = 200;
+export const MAX_OFFSET_PLUS_LIMIT = 9999;
+
+export const PATHS = {
+  /** ルートノード：GET /nodes?filters=isRoot:true → data[0] */
+  nodes: '/nodes',
+  /** 1件の取得：GET /nodes/{id} */
+  node: (id: string) => `/nodes/${enc(id)}`,
+  /** 子の一覧：GET /nodes/{id}/children（確認済み。offset/limit でページング、レスポンスは {count, data}） */
+  children: (id: string) => `/nodes/${enc(id)}/children`,
+  /** 検索：GET /search（確認済み。レスポンスは {count, data, nextToken, aggregations, ...}） */
+  search: '/search',
+  /** ゴミ箱：PATCH /trash { op: 'add' | 'remove', value: [ids] }（ライブラリと同じ形。未確認） */
+  trash: '/trash',
+  /** 移動：POST /nodes/{移動先}/children { fromParent, childId }（旧API。未確認） */
+  moveInto: (toParentId: string) => `/nodes/${enc(toParentId)}/children`,
+} as const;
+
+export const FILTERS = {
+  root: 'isRoot:true',
+  /** 子の一覧で使う条件。null なら filters を付けない */
+  childrenStatus: null as string | null,
+  foldersOnly: 'kind:FOLDER',
+  /** 写真と動画（検索） */
+  photosAndVideos: 'type:(PHOTOS OR VIDEOS)',
+  photosOnly: 'type:(PHOTOS)',
+  /**
+   * 拡張子での絞り込み。amazon.co.jp では使えない（確認済み：extension も contentProperties.extension も
+   * 「Invalid fieldName」、name のワイルドカードや contentType も「Cannot be parsed」）。
+   * EXTENSION_FILTER_SUPPORTED が false のあいだは送らず、写真を新しい順に読みながら手元で絞り込む。
+   */
+  extensionIn: (exts: readonly string[]) => `extension:(${exts.join(' OR ')})`,
+  /** 確認済み */
+  year: (y: number) => `timeYear:(${y})`,
+} as const;
+
+/** サーバー側で拡張子の条件が使えるか（確認済み：使えない） */
+export const EXTENSION_FILTER_SUPPORTED = false;
+
+/** 1回の検索条件に並べられる項の上限（ライブラリの README より。未確認） */
+export const MAX_FILTER_TERMS = 8;
+
+export const SEARCH_PARAMS: Readonly<Record<string, string>> = {
+  lowResThumbnail: 'true',
+  searchContext: 'customer',
+};
+
+export const SORT = {
+  contentDateDesc: "['contentProperties.contentDate DESC']",
+  createdDateDesc: "['createdDate DESC']",
+  nameAsc: "['name ASC']",
+  /** 元の画面がフォルダの中身を取るときの並び（フォルダが先、名前順）。確認済み */
+  kindDescNameAsc: "['kind DESC', 'name ASC']",
+} as const;
+
+/** 子の一覧に足すパラメータ（元の画面と同じ） */
+export const CHILDREN_PARAMS: Readonly<Record<string, string>> = {
+  searchOnFamily: 'false',
+  sort: SORT.kindDescNameAsc,
+};
+
+/** 書き込みの ConflictResolution（ゴミ箱で同名があったとき） */
+export const TRASH_CONFLICT_RESOLUTION = 'RENAME';
+
+/** ノードの状態 */
+export const STATUS_AVAILABLE = 'AVAILABLE';
+export const STATUS_TRASH = 'TRASH';
+
+/**
+ * サムネイル。<img> で読むので host_permissions は要らない。
+ * 確認済み：viewBox は長辺のピクセル数（240 → 240x160、800 → 800x534）。RAW（ARW）もサーバー側で作られている。
+ */
+export const THUMBNAIL = {
+  origin: 'https://thumbnails-photos.amazon.co.jp',
+  path: (id: string) => `/v1/thumbnail/${enc(id)}`,
+  /** サイズ指定のパラメータ名。旧仕様では返す画像の長辺 */
+  sizeParam: 'viewBox',
+  ownerParam: 'ownerId',
+  /** 期限付きリンクを使う場合の想定寿命。キャッシュはこれより前に捨てる */
+  cacheTtlMs: 50 * 60 * 1000,
+} as const;
+
+/**
+ * 画面のURL（確認済み）。
+ * - フォルダ一覧のトップ：/photos/folders
+ * - フォルダ：/photos/folders/{フォルダID}
+ * - フォルダ内の1枚：/photos/folders/{フォルダID}/gallery/{ノードID}
+ * - 写真タブ：/photos/all、その中の1枚：/photos/all/gallery/{ノードID}
+ */
+export const PAGE_URLS = {
+  folderPatterns: [/^\/photos\/folders\/([A-Za-z0-9_-]{8,})\/?$/] as RegExp[],
+  /** フォルダ一覧のトップ（ルート） */
+  folderRootPatterns: [/^\/photos\/folders\/?$/] as RegExp[],
+  photosTabPatterns: [/^\/photos\/all\/?$/, /^\/photos\/?$/] as RegExp[],
+  /** 1枚を開いている画面（拡張の UI は出さない） */
+  galleryPattern: /\/gallery\//,
+  folderUrl: (id: string) => `/photos/folders/${enc(id)}`,
+  photoUrl: (id: string, folderId?: string) =>
+    folderId ? `/photos/folders/${enc(folderId)}/gallery/${enc(id)}` : `/photos/all/gallery/${enc(id)}`,
+} as const;
+
+/**
+ * サブフォルダを開くときの方法。false なら history.pushState + popstate で元の画面のルーターにまかせる。
+ * 元の画面が反応しないと分かったら true にして通常の画面遷移にする。
+ */
+export const NAVIGATE_WITH_RELOAD = false;
+
+/** 元の画面のヘッダー。UIを置く位置の手がかりにするだけで、DOMは変更しない */
+export const HEADER_SELECTORS = ['#primary-header', 'header', '[role="banner"]'];
+
+function enc(s: string): string {
+  return encodeURIComponent(s);
+}
+
+export function apiUrl(path: string, params?: Record<string, string | number | undefined>): string {
+  const url = new URL(DRIVE_BASE_PATH + path, location.origin);
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined) url.searchParams.set(k, String(v));
+    }
+  }
+  return url.toString();
+}
