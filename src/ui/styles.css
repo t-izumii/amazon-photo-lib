@@ -238,6 +238,68 @@
   padding: 12px 4px 0;
   font-size: 15px;
   font-weight: 600;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+/* 日付の見出しのチェック（その日の写真をまとめて選ぶ） */
+.ap-section-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ap-section-box {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--ap-muted);
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  opacity: 0.6;
+}
+
+.ap-grid-header:hover .ap-section-box,
+.ap-section-check:focus-visible .ap-section-box,
+.ap-section-check.is-some .ap-section-box,
+.ap-section-check.is-all .ap-section-box {
+  opacity: 1;
+}
+
+.ap-section-check.is-all .ap-section-box {
+  background: var(--ap-accent);
+  border-color: var(--ap-accent);
+}
+
+.ap-section-check.is-all .ap-section-box::after {
+  content: '';
+  width: 5px;
+  height: 9px;
+  border: solid var(--ap-accent-text);
+  border-width: 0 2px 2px 0;
+  transform: translate(0, -1px) rotate(45deg);
+}
+
+.ap-section-check.is-some .ap-section-box::after {
+  content: '';
+  width: 8px;
+  height: 2px;
+  background: var(--ap-accent);
+}
+
+.ap-section-count {
+  color: var(--ap-muted);
+  font-weight: 400;
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .ap-empty,
@@ -791,4 +853,39 @@
   gap: 4px;
   margin-bottom: 12px;
   font-size: 13px;
+}
+
+/* ---------------------------------------------------------- 年・月の絞り込み */
+
+.ap-datepicker {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.ap-select {
+  border: 1px solid var(--ap-border);
+  background: var(--ap-surface);
+  color: inherit;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ap-select:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---------------------------------------------------------- ドラッグでの範囲選択 */
+
+.ap-grid-scroll.is-painting {
+  user-select: none;
+  cursor: crosshair;
+}
+
+.ap-grid-scroll.is-painting .ap-tile-main {
+  cursor: crosshair;
 }

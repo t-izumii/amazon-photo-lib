@@ -4,32 +4,84 @@
  * 元のグリッドの写真を隠す方式は採らない（仮想スクロールで抜けや隙間だらけになるため）。
  */
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { countByCategory, extensionFilterState, getRoot, listPhotosOfYear, searchByCategory } from '../../api/client';
-import { PAGE_URLS } from '../../api/endpoints';
+import { countByCategory, extensionFilterState, getNode, getRoot, getTimeBuckets, listPhotosOfYear, searchByCategory, type DateFilter, type TimeBucket } from '../../api/client';
+import { ALBUM, PAGE_URLS } from '../../api/endpoints';
 import type { Cursor, DriveNode } from '../../api/types';
 import { hasPairIn, matchesPairFilter, type FilterMode, type PairFilter } from '../../core/classify';
 import { takenDateOf } from '../../core/format';
-import { groupByMonth, parseDate, THUMB_SIZES, type ThumbSizeKey } from '../../core/layout';
+import { groupByDay, parseDate, THUMB_SIZES, type ThumbSizeKey } from '../../core/layout';
 import { addNamesToIndex, emptyIndex, loadNameIndex, saveNameIndex, type NameIndex } from '../../core/nameIndex';
 import { getItem, KEYS, setItem } from '../../core/storage';
+import { DatePicker } from '../../ui/DatePicker';
 import { FilterBar, type FilterCounts } from '../../ui/FilterBar';
-import { LibraryView } from '../../ui/LibraryView';
+import { LibraryView, type AlbumAction, type AlbumTarget } from '../../ui/LibraryView';
 import { Shell, SizePicker, useHeaderBottom } from '../../ui/Shell';
-import { useAlbumCreateMode } from '../albumMode';
+import { lastVisitedAlbumId, useAlbumMode } from '../albumMode';
 import { headerBottom } from '../mount';
 import { navigateInPage } from '../navigate';
 
 const timeOf = (n: DriveNode) => parseDate(takenDateOf(n))?.getTime() ?? 0;
+
+/**
+ * 元の画面の選択モードから、拡張で出すアルバムの操作を決める。
+ * 既存のアルバムに足すときは、直前に開いたアルバムの画面のIDを使い、名前が見出しと合うときだけ追加先にする。
+ */
+function useAlbumAction(mode: ReturnType<typeof useAlbumMode>): (AlbumAction & { mode: 'create' }) | { mode: 'add'; target: AlbumTarget | null | undefined } | undefined {
+  // undefined は確かめ中、null は特定できなかった
+  const [target, setTarget] = useState<AlbumTarget | null | undefined>(undefined);
+  const addName = mode?.mode === 'add' ? mode.name : undefined;
+  useEffect(() => {
+    setTarget(undefined);
+    if (mode?.mode !== 'add') return;
+    const id = lastVisitedAlbumId();
+    // 見出しからアルバム名を読めないときは、照合できないので追加先にしない
+    if (!id || addName == null) {
+      setTarget(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    getNode(id, ctrl.signal)
+      .then((n) => {
+        if (ctrl.signal.aborted) return;
+        if (n.kind !== ALBUM.kind || n.name !== addName) {
+          console.warn('[amazon-photos-ext] 直前に開いたアルバムが、追加先の見出しと合いません', { kindMatches: n.kind === ALBUM.kind, nameMatches: n.name === addName });
+          setTarget(null);
+          return;
+        }
+        setTarget({ id: n.id, name: n.name, createdDate: n.createdDate });
+      })
+      .catch((e) => {
+        if (ctrl.signal.aborted) return;
+        console.warn('[amazon-photos-ext] 追加先のアルバムを読めませんでした', e);
+        setTarget(null);
+      });
+    return () => ctrl.abort();
+  }, [mode?.mode, addName]);
+  if (!mode) return undefined;
+  return mode.mode === 'create' ? mode : { mode: 'add', target };
+}
+
+/** 元に戻した写真を、いま絞り込んでいる年・月のときだけ一覧に戻す */
+function inDate(n: DriveNode, d: DateFilter): boolean {
+  if (!d.year) return true;
+  const t = parseDate(takenDateOf(n));
+  return !!t && t.getFullYear() === d.year && (!d.month || t.getMonth() + 1 === d.month);
+}
+
+const dateLabel = (d: DateFilter) => (d.year ? `${d.year}年${d.month ? `${d.month}月` : ''}の` : '');
 
 /** 索引づくりでさかのぼる最も古い年 */
 const INDEX_OLDEST_YEAR = 1990;
 
 export function PhotosApp({ onFatal }: { onFatal: (e: unknown) => void }) {
   const top = useHeaderBottom(headerBottom);
-  // 元の画面の「アルバムを作成する」の選択モード（URL は /photos/all のまま）
-  const albumCreate = useAlbumCreateMode();
+  // 元の画面のアルバムの選択モード（URL は /photos/all のまま）
+  const albumMode = useAlbumMode();
+  const album = useAlbumAction(albumMode);
   const [filter, setFilter] = useState<FilterMode>('all');
   const [pairFilter, setPairFilter] = useState<PairFilter>('all');
+  const [date, setDate] = useState<DateFilter>({});
+  const [buckets, setBuckets] = useState<TimeBucket[]>([]);
   const [sizeKey, setSizeKey] = useState<ThumbSizeKey>('M');
   const [items, setItems] = useState<DriveNode[]>([]);
   const [cursor, setCursor] = useState<Cursor | undefined>();
@@ -42,6 +94,7 @@ export function PhotosApp({ onFatal }: { onFatal: (e: unknown) => void }) {
   const loadCtrl = useRef<AbortController | null>(null);
   const indexCtrl = useRef<AbortController | null>(null);
   const countsLoaded = useRef(false);
+  const bucketsLoaded = useRef(false);
 
   useEffect(() => {
     getItem<ThumbSizeKey>(KEYS.thumbSize, 'M').then(setSizeKey);
@@ -58,13 +111,14 @@ export function PhotosApp({ onFatal }: { onFatal: (e: unknown) => void }) {
     const ctrl = new AbortController();
     loadCtrl.current = ctrl;
     setLoading(true);
-    searchByCategory(cat, from, ctrl.signal)
+    searchByCategory(cat, from, ctrl.signal, date)
       .then((page) => {
         if (ctrl.signal.aborted) return;
         setItems((cur) => (reset ? page.items : [...cur, ...page.items.filter((n) => !cur.some((c) => c.id === n.id))]));
         setCursor(page.next);
         setHasMore(!!page.next);
-        if (page.count !== undefined && extensionFilterState()) setCounts((c) => ({ ...c, [cat]: page.count }));
+        // 年・月で絞っているときの件数は全体の件数ではないので、上の件数表示は変えない
+        if (page.count !== undefined && extensionFilterState() && !date.year) setCounts((c) => ({ ...c, [cat]: page.count }));
       })
       .catch((e) => {
         if (ctrl.signal.aborted) return;
@@ -92,7 +146,13 @@ export function PhotosApp({ onFatal }: { onFatal: (e: unknown) => void }) {
         .then(([raw, jpg]) => setCounts((c) => ({ raw: raw ?? c.raw, jpg: jpg ?? c.jpg })))
         .catch((e) => console.warn('[amazon-photos-ext] 件数を取れませんでした', e));
     }
-  }, [filter]);
+    if (!bucketsLoaded.current) {
+      bucketsLoaded.current = true;
+      getTimeBuckets()
+        .then(setBuckets)
+        .catch((e) => console.warn('[amazon-photos-ext] 年・月ごとの件数を取れませんでした', e));
+    }
+  }, [filter, date.year, date.month]);
 
   const pairedIds = useMemo(() => {
     if (!index) return new Set<string>();
@@ -103,7 +163,7 @@ export function PhotosApp({ onFatal }: { onFatal: (e: unknown) => void }) {
     () => (index ? items.filter((n) => matchesPairFilter(pairedIds.has(n.id), pairFilter)) : items),
     [items, index, pairFilter, pairedIds],
   );
-  const sections = useMemo(() => groupByMonth(visible, takenDateOf), [visible]);
+  const sections = useMemo(() => groupByDay(visible, takenDateOf), [visible]);
 
   const buildIndex = async () => {
     indexCtrl.current?.abort();
@@ -156,8 +216,15 @@ export function PhotosApp({ onFatal }: { onFatal: (e: unknown) => void }) {
           indexStatus,
         }}
       />
+      {filter !== 'all' && <DatePicker value={date} onChange={setDate} buckets={buckets} />}
       {filter !== 'all' && <SizePicker value={sizeKey} onChange={changeSize} />}
-      {albumCreate && <span class="ap-muted">アルバム作成中：RAW / JPG で絞り込んで選び、下の「アルバムを作成…」で作れます</span>}
+      {album?.mode === 'create' && <span class="ap-muted">アルバム作成中：RAW / JPG で絞り込んで選び、下の「アルバムを作成…」で作れます</span>}
+      {album?.mode === 'add' && album.target && <span class="ap-muted">「{album.target.name}」に追加中：RAW / JPG で絞り込んで選び、下の「「{album.target.name}」に追加…」で足せます</span>}
+      {album?.mode === 'add' && album.target === null && (
+        <span class="ap-muted" title="アルバムIDは画面に出ないため、直前に開いたアルバムの画面から取っています">
+          追加先のアルバムを特定できません。アルバムの画面を開き直して「写真を追加」から入ると、ここでも選べます
+        </span>
+      )}
       {filter !== 'all' && extensionFilterState() === false && <span class="ap-muted" title="内部APIで拡張子の条件が使えなかったため、写真を新しい順に読みながら絞り込んでいます">（手元で絞り込み中）</span>}
     </>
   );
@@ -175,8 +242,8 @@ export function PhotosApp({ onFatal }: { onFatal: (e: unknown) => void }) {
             ownerId={ownerId}
             pairedIds={pairedIds}
             loading={loading}
-            emptyText={filter === 'raw' ? 'RAW の写真はありません' : 'JPG の写真はありません'}
-            resetKey={filter}
+            emptyText={`${dateLabel(date)}${filter === 'raw' ? 'RAW' : 'JPG'} の写真はありません`}
+            resetKey={`${filter}:${date.year ?? ''}:${date.month ?? ''}`}
             onEndReached={hasMore && !loading ? () => loadPage(filter, cursor, false) : undefined}
             onOpenOriginal={(n) => {
               setFilter('all');
@@ -189,11 +256,11 @@ export function PhotosApp({ onFatal }: { onFatal: (e: unknown) => void }) {
             }}
             onRestored={(nodes) =>
               setItems((cur) =>
-                [...cur, ...nodes.filter((n) => !cur.some((c) => c.id === n.id))].sort((a, b) => timeOf(b) - timeOf(a)),
+                [...cur, ...nodes.filter((n) => inDate(n, date) && !cur.some((c) => c.id === n.id))].sort((a, b) => timeOf(b) - timeOf(a)),
               )
             }
             rawBasesForPairSelect={index?.rawBases}
-            albumCreate={albumCreate}
+            album={album?.mode === 'add' ? { mode: 'add', target: album.target ?? null } : album}
           />
         ) : undefined
       }

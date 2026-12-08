@@ -37,6 +37,32 @@ export function handleClick(s: SelectionState, id: string, shift: boolean, order
   return shift ? selectRange(s, id, orderedIds) : toggle(s, id);
 }
 
+/** まとめて切り替える（日付の見出しのチェック）。全部選ばれていれば外し、そうでなければ全部選ぶ */
+export function toggleMany(s: SelectionState, ids: readonly string[]): SelectionState {
+  if (ids.length === 0) return s;
+  const allOn = ids.every((id) => s.ids.has(id));
+  const next = new Set(s.ids);
+  for (const id of ids) {
+    if (allOn) next.delete(id);
+    else next.add(id);
+  }
+  return { ids: next, anchor: null };
+}
+
+/**
+ * ドラッグでの範囲選択。ドラッグを始めたときの選択 base に、表示順で from〜to の範囲を足す（add=false なら外す）。
+ * 範囲を戻したときに元に戻せるよう、毎回 base から計算する。
+ */
+export function paintRange(base: ReadonlySet<string>, orderedIds: readonly string[], from: number, to: number, add: boolean): Set<string> {
+  const ids = new Set(base);
+  const [a, b] = from < to ? [from, to] : [to, from];
+  for (let i = Math.max(0, a); i <= Math.min(orderedIds.length - 1, b); i++) {
+    if (add) ids.add(orderedIds[i]);
+    else ids.delete(orderedIds[i]);
+  }
+  return ids;
+}
+
 /** 表示中のものをすべて選ぶ（絞り込み中なら絞り込んだ分だけ） */
 export function selectAll(visibleIds: readonly string[]): SelectionState {
   return { ids: new Set(visibleIds), anchor: null };

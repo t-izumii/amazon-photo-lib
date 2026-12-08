@@ -77,6 +77,11 @@ export const ALBUM = {
 export const ALBUM_SELECT_MODE = {
   actionButton: 'button[name="add-selected-to-album"]',
   newAlbumLabel: 'アルバムを作成',
+  /** 既存のアルバムに足すときのボタン（確認済み） */
+  addLabel: 'アルバムに追加',
+  header: 'header.selection-header',
+  /** 見出し「写真とビデオを「{アルバム名}」に追加」（確認済み） */
+  addTitlePattern: /「(.+?)」に追加/,
 } as const;
 
 export const FILTERS = {
@@ -95,6 +100,8 @@ export const FILTERS = {
   extensionIn: (exts: readonly string[]) => `extension:(${exts.join(' OR ')})`,
   /** 確認済み */
   year: (y: number) => `timeYear:(${y})`,
+  /** 確認済み（元の画面の撮影日の絞り込みと同じ。年と組み合わせる） */
+  month: (m: number) => `timeMonth:(${m})`,
 } as const;
 
 /** サーバー側で拡張子の条件が使えるか（確認済み：使えない） */
@@ -106,7 +113,18 @@ export const MAX_FILTER_TERMS = 8;
 export const SEARCH_PARAMS: Readonly<Record<string, string>> = {
   lowResThumbnail: 'true',
   searchContext: 'customer',
+  /** 元の画面と同じ。年・月の区切りを日本時間で数える */
+  timeZone: 'Asia/Tokyo',
 };
+
+/**
+ * 年・月ごとの件数（確認済み）。検索に groupByForTime=month を付けると、
+ * aggregations.time に { match: 'YYYY-MM', count } がライブラリ全体ぶん返る。'1000-01' は撮影日なし。
+ */
+export const TIME_BUCKETS = {
+  groupByForTime: 'month',
+  noDateYear: 1000,
+} as const;
 
 export const SORT = {
   contentDateDesc: "['contentProperties.contentDate DESC']",
@@ -160,6 +178,7 @@ export const PAGE_URLS = {
   folderUrl: (id: string) => `/photos/folders/${enc(id)}`,
   /** アルバム：/photos/album/{アルバムID}（確認済み） */
   albumUrl: (id: string) => `/photos/album/${enc(id)}`,
+  albumPattern: /^\/photos\/album\/([A-Za-z0-9_-]{8,})/,
   photoUrl: (id: string, folderId?: string) =>
     folderId ? `/photos/folders/${enc(folderId)}/gallery/${enc(id)}` : `/photos/all/gallery/${enc(id)}`,
 } as const;

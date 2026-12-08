@@ -20,7 +20,7 @@ import {
 } from '../api/mutations';
 import type { DriveNode } from '../api/types';
 import { isFolder } from '../api/types';
-import { nodeCategory } from '../core/format';
+import { formatDateTime, nodeCategory } from '../core/format';
 import type { Section } from '../core/layout';
 import * as sel from '../core/selection';
 import { ConfirmDialog, summarize, SummaryList } from './ConfirmDialog';
@@ -60,8 +60,17 @@ interface Props {
   onRestored: (nodes: DriveNode[]) => void;
   /** 「RAWとペアのJPGだけ選択」で使う RAW の名前（ライブラリ全体の索引があるとき） */
   rawBasesForPairSelect?: ReadonlySet<string>;
-  /** 元の画面がアルバム作成の選択モード。ゴミ箱の代わりに「アルバムを作成…」を出す */
-  albumCreate?: boolean;
+  /** 元の画面がアルバムの選択モード。ゴミ箱の代わりにアルバムの操作を出す */
+  album?: AlbumAction;
+}
+
+/** create：新しいアルバムを作る。add：既存のアルバムに足す（target が分からなければ操作を出さない） */
+export type AlbumAction = { mode: 'create' } | { mode: 'add'; target: AlbumTarget | null };
+export interface AlbumTarget {
+  id: string;
+  name: string;
+  /** 確認画面で同じ名前のアルバムを見分ける手がかり */
+  createdDate?: string;
 }
 
 type Pending =
@@ -128,6 +137,12 @@ export function LibraryView(props: Props) {
     showToast({ message: `1回に処理できるのは ${MAX_ITEMS_PER_OPERATION} 件までです（${n} 件選択中）。分けて実行してください。`, duration: 0 });
     return false;
   };
+
+  // 元の画面のアルバムの選択モードや追加先が変わったら、開きかけのアルバムの確認画面は捨てる
+  const albumKey = props.album ? (props.album.mode === 'add' ? `add:${props.album.target?.id ?? ''}` : 'create') : '';
+  useEffect(() => {
+    setPending((p) => (p?.kind === 'album' ? null : p));
+  }, [albumKey]);
 
   // ---------------------------------------------------------- 削除・移動の開始
 
@@ -231,6 +246,16 @@ export function LibraryView(props: Props) {
     else showToast({ message: `アルバム「${name}」は作成しましたが、写真を追加できませんでした`, actions: [{ label: 'アルバムを開く', onClick: open }], duration: 0 });
   };
 
+  /** 既存のアルバムに写真を足し、終わったらそのアルバムの画面を開く */
+  const doAlbumAdd = async (nodes: DriveNode[], target: AlbumTarget) => {
+    setPending(null);
+    const result = await runWithProgress(`アルバム「${target.name}」に追加しています`, nodes, (opts) => addToAlbum(target.id, toTargets(nodes), opts));
+    setSelection(sel.clear());
+    const open = () => location.assign(PAGE_URLS.albumUrl(target.id));
+    if (result.succeeded.length > 0 && result.failed.length === 0) open();
+    else showToast({ message: `${result.succeeded.length} / ${nodes.length} 件を「${target.name}」に追加しました`, actions: [{ label: 'アルバムを開く', onClick: open }], duration: 0 });
+  };
+
   const doTrash = async (nodes: DriveNode[]) => {
     setPending(null);
     const result = await execute({ op: 'trash' }, nodes, 'ゴミ箱へ移動しています');
@@ -265,6 +290,9 @@ export function LibraryView(props: Props) {
   // ---------------------------------------------------------- 描画
 
   const selectedNodes = () => nodesOf(selection.ids);
+  const addTarget = props.album?.mode === 'add' ? props.album.target : null;
+  const albumActionLabel =
+    props.album?.mode === 'create' ? 'アルバムを作成…' : addTarget ? `「${addTarget.name}」に追加…` : undefined;
   const lightboxSuspended = !!pending || !!running;
 
   return (
@@ -280,6 +308,8 @@ export function LibraryView(props: Props) {
         resetKey={props.resetKey}
         onEndReached={props.onEndReached}
         onToggle={(id, shift) => setSelection((s) => sel.handleClick(s, id, shift, orderedIds))}
+        onToggleSection={(ids) => setSelection((s) => sel.toggleMany(s, ids))}
+        onPaintSelect={(ids, anchorId) => setSelection({ ids, anchor: anchorId })}
         onSelectAll={() => setSelection(sel.selectAll(orderedIds))}
         onClearSelection={() => setSelection(sel.clear())}
         onOpen={(n) => (isFolder(n) ? props.onOpenFolder?.(n) : setLightboxId(n.id))}
@@ -289,8 +319,8 @@ export function LibraryView(props: Props) {
       {selection.ids.size > 0 && (
         <SelectionBar
           count={selection.ids.size}
-          onDelete={props.albumCreate ? undefined : () => askTrash(selectedNodes())}
-          onCreateAlbum={props.albumCreate ? () => askAlbum(selectedNodes()) : undefined}
+          onDelete={props.album ? undefined : () => askTrash(selectedNodes())}
+          albumAction={albumActionLabel ? { label: albumActionLabel, onClick: () => askAlbum(selectedNodes()) } : undefined}
           onMove={folder ? () => askMove(selectedNodes()) : undefined}
           onClear={() => setSelection(sel.clear())}
           onSelectAll={() => setSelection(sel.selectAll(orderedIds))}
@@ -310,7 +340,7 @@ export function LibraryView(props: Props) {
             setLightboxId(null);
           }}
           onOpenOriginal={props.onOpenOriginal}
-          onDelete={props.albumCreate ? undefined : (n) => {
+          onDelete={props.album ? undefined : (n) => {
             // 削除後は次の1枚を出す
             const next = files[lightboxIndex + 1] ?? files[lightboxIndex - 1];
             askTrash([n], true);
@@ -359,7 +389,20 @@ export function LibraryView(props: Props) {
         </ConfirmDialog>
       )}
 
-      {pending?.kind === 'album' && (
+      {pending?.kind === 'album' && addTarget && (
+        <ConfirmDialog
+          title={`${pending.nodes.length} 件をアルバム「${addTarget.name}」に追加しますか？`}
+          confirmLabel="アルバムに追加"
+          onCancel={() => setPending(null)}
+          onConfirm={() => void doAlbumAdd(pending.nodes, addTarget)}
+        >
+          {addTarget.createdDate && <p class="ap-muted">追加先：「{addTarget.name}」（{formatDateTime(addTarget.createdDate)} 作成）</p>}
+          <SummaryList s={summarize(pending.nodes)} />
+          <p class="ap-muted">追加が終わるとアルバムの画面を開きます。元の画面の選択はそのまま破棄されます。</p>
+        </ConfirmDialog>
+      )}
+
+      {pending?.kind === 'album' && props.album?.mode === 'create' && (
         <ConfirmDialog
           title={`${pending.nodes.length} 件で新しいアルバムを作成しますか？`}
           confirmLabel="アルバムを作成"

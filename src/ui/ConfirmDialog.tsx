@@ -85,7 +85,11 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmDi
         <div class="ap-modal-body">{children}</div>
         <div class="ap-modal-actions">
           <button type="button" class="ap-btn" ref={cancelRef} onClick={onCancel}>キャンセル</button>
-          <button type="button" class={`ap-btn ${danger ? 'ap-btn-danger' : 'ap-btn-primary'}`} onClick={onConfirm} disabled={confirmDisabled}>
+          <button type="button" class={`ap-btn ${danger ? 'ap-btn-danger' : 'ap-btn-primary'}`} onClick={(e) => {
+              // 本番では、ページ側のスクリプトが作ったクリックでは書き込みを始めない
+              if (import.meta.env.PROD && !e.isTrusted) return;
+              onConfirm();
+            }} disabled={confirmDisabled}>
             {confirmLabel}
           </button>
         </div>

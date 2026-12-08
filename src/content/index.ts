@@ -4,7 +4,8 @@
  */
 import { h } from 'preact';
 import { getRoot } from '../api/client';
-import { ApiShapeError } from '../api/types';
+import { ApiShapeError, shapeOf } from '../api/types';
+import { rememberAlbumFromUrl } from './albumMode';
 import { FolderApp } from './pages/folder';
 import { PhotosApp } from './pages/photos';
 import { mountApp, unmountApp } from './mount';
@@ -19,7 +20,7 @@ let disabled = false;
 function fatal(e: unknown): void {
   disabled = true;
   unmountApp();
-  if (e instanceof ApiShapeError) console.warn(TAG, '内部APIのレスポンスが想定と違うため、拡張の UI を出しません。', e.message, e.sample);
+  if (e instanceof ApiShapeError) console.warn(TAG, '内部APIのレスポンスが想定と違うため、拡張の UI を出しません。', e.message, shapeOf(e.sample));
   else console.warn(TAG, '内部APIを呼べなかったため、拡張の UI を出しません。', e);
 }
 
@@ -39,5 +40,5 @@ async function onRoute(route: Route): Promise<void> {
   else mountApp(h(PhotosApp, { onFatal: fatal }));
 }
 
-const watcher = watchRoute((r) => void onRoute(r));
+const watcher = watchRoute((r) => void onRoute(r), rememberAlbumFromUrl);
 setNavigationListener(watcher.check);

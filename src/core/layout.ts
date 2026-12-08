@@ -10,7 +10,7 @@ export interface Section<T> {
 }
 
 export type GridRow<T> =
-  | { kind: 'header'; key: string; label: string }
+  | { kind: 'header'; key: string; label: string; /** sections の何番目か */ section: number }
   | {
       kind: 'items';
       key: string;
@@ -48,9 +48,9 @@ export function buildJustifiedRows<T>(
   const avail = Math.max(1, width);
   let index = 0;
   const clampAspect = (a: number) => (Number.isFinite(a) && a > 0 ? Math.min(MAX_ASPECT, Math.max(MIN_ASPECT, a)) : 1);
-  for (const sec of sections) {
+  for (const [si, sec] of sections.entries()) {
     if (sec.items.length === 0) continue;
-    if (sec.label) rows.push({ kind: 'header', key: `h:${sec.key}`, label: sec.label });
+    if (sec.label) rows.push({ kind: 'header', key: `h:${sec.key}`, label: sec.label, section: si });
     let start = 0;
     while (start < sec.items.length) {
       let sum = 0;
@@ -156,6 +156,22 @@ export function groupByMonth<T>(items: readonly T[], dateOf: (t: T) => string | 
     const key = d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` : 'unknown';
     if (!cur || cur.key !== key) {
       cur = { key, label: d ? `${d.getFullYear()}年${d.getMonth() + 1}月` : '撮影日なし', items: [] };
+      sections.push(cur);
+    }
+    cur.items.push(it);
+  }
+  return sections;
+}
+
+/** 撮影日の日ごとに分ける（入力は新しい順に並んでいる前提）。元の画面の写真タブと同じ単位 */
+export function groupByDay<T>(items: readonly T[], dateOf: (t: T) => string | undefined): Section<T>[] {
+  const sections: Section<T>[] = [];
+  let cur: { key: string; label: string; items: T[] } | null = null;
+  for (const it of items) {
+    const d = parseDate(dateOf(it));
+    const key = d ? `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}` : 'unknown';
+    if (!cur || cur.key !== key) {
+      cur = { key, label: d ? `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日` : '撮影日なし', items: [] };
       sections.push(cur);
     }
     cur.items.push(it);

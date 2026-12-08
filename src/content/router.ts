@@ -29,7 +29,8 @@ export function sameRoute(a: Route, b: Route): boolean {
   return true;
 }
 
-export function watchRoute(onChange: (r: Route) => void): { check: () => void; stop: () => void } {
+/** onUrl は URL が変わるたびに呼ぶ（画面の種類が同じままでも） */
+export function watchRoute(onChange: (r: Route) => void, onUrl?: (href: string) => void): { check: () => void; stop: () => void } {
   let lastHref = '';
   let current: Route = { kind: 'other' };
   let scheduled = false;
@@ -38,6 +39,7 @@ export function watchRoute(onChange: (r: Route) => void): { check: () => void; s
     scheduled = false;
     if (location.href === lastHref) return;
     lastHref = location.href;
+    onUrl?.(lastHref);
     const next = parseRoute(location.href);
     if (sameRoute(next, current)) return;
     current = next;

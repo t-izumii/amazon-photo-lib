@@ -42,6 +42,13 @@ export interface NodePage {
 
 export type Cursor = { offset: number } | { token: string };
 
+/** ログ用：中身（名前や ID）を出さずに形だけを表す */
+export function shapeOf(v: unknown): string {
+  if (Array.isArray(v)) return `array(${v.length})`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).join(',')}}`;
+  return v === null ? 'null' : typeof v;
+}
+
 export class ApiShapeError extends Error {
   constructor(what: string, public readonly sample?: unknown) {
     super(`想定外のレスポンス: ${what}`);

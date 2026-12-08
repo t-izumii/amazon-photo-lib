@@ -17,6 +17,7 @@ import {
   SESSION_ID_COOKIE,
   SESSION_ID_HEADER,
   SORT,
+  TIME_BUCKETS,
 } from './endpoints';
 import { Limiter } from './limiter';
 import {
@@ -28,6 +29,7 @@ import {
   type Cursor,
   type DriveNode,
   type NodePage,
+  shapeOf,
 } from './types';
 
 /** テストで差し替えられるように外に出している */
@@ -68,6 +70,8 @@ export async function request(path: string, opts: RequestOptions = {}): Promise<
       method,
       headers,
       credentials: 'same-origin',
+      // 別の場所へ転送されたら、認証ヘッダーを付けたまま追いかけずに失敗にする
+      redirect: 'error',
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, opts.signal));
 
@@ -252,6 +256,49 @@ async function searchPage(filters: string, cursor: Cursor | undefined, signal?: 
   return { items: data, count, ...nextCursor(p.offset, p.limit, data.length, count, nextToken) };
 }
 
+/** 撮影日の絞り込み（写真タブ）。month は year と組み合わせるときだけ使う */
+export interface DateFilter {
+  year?: number;
+  month?: number;
+}
+
+/** 撮影日の絞り込みを検索条件の後ろに足す */
+export function withDateFilter(filters: string, date?: DateFilter): string {
+  if (!date?.year) return filters;
+  let f = `${filters} AND ${FILTERS.year(date.year)}`;
+  if (date.month) f += ` AND ${FILTERS.month(date.month)}`;
+  return f;
+}
+
+export interface TimeBucket {
+  year: number;
+  month: number;
+  count: number;
+}
+
+/** 年・月ごとの写真の枚数（撮影日なしは除く）。形が違えば警告を出して空を返す */
+export async function getTimeBuckets(signal?: AbortSignal): Promise<TimeBucket[]> {
+  const json = await request(PATHS.search, {
+    params: { ...SEARCH_PARAMS, limit: 1, offset: 0, filters: FILTERS.photosOnly, groupByForTime: TIME_BUCKETS.groupByForTime },
+    signal,
+  });
+  const time = (json as { aggregations?: { time?: unknown } } | null)?.aggregations?.time;
+  if (!Array.isArray(time)) {
+    console.warn('[amazon-photos-ext] 年・月ごとの件数の形が想定と違います', shapeOf(json));
+    return [];
+  }
+  const out: TimeBucket[] = [];
+  for (const t of time) {
+    const m = /^(\d{4})-(\d{2})$/.exec(String((t as { match?: unknown })?.match ?? ''));
+    const count = Number((t as { count?: unknown })?.count);
+    if (!m || !Number.isFinite(count)) continue;
+    const year = Number(m[1]);
+    if (year === TIME_BUCKETS.noDateYear) continue;
+    out.push({ year, month: Number(m[2]), count });
+  }
+  return out.sort((a, b) => b.year - a.year || b.month - a.month);
+}
+
 /** 手元で絞り込む方式のとき、1回の呼び出しで読む最大ページ数 */
 const FALLBACK_PAGES_PER_CALL = 5;
 
@@ -259,16 +306,21 @@ const FALLBACK_PAGES_PER_CALL = 5;
  * RAW または JPG を撮影日の新しい順で取る。
  * 戻り値の count はサーバーで絞り込めたときだけ入る。
  */
-export async function searchByCategory(cat: Exclude<Category, 'other'>, cursor?: Cursor, signal?: AbortSignal): Promise<NodePage> {
+export async function searchByCategory(
+  cat: Exclude<Category, 'other'>,
+  cursor?: Cursor,
+  signal?: AbortSignal,
+  date?: DateFilter,
+): Promise<NodePage> {
   if (extensionFilterSupported !== false) {
-    const filters = `${FILTERS.photosOnly} AND ${FILTERS.extensionIn(extensionsFor(cat))}`;
+    const filters = withDateFilter(`${FILTERS.photosOnly} AND ${FILTERS.extensionIn(extensionsFor(cat))}`, date);
     try {
       const page = await searchPage(filters, cursor, signal);
       // 条件を無視して全件返してくる場合も「効かない」とみなす
       if (page.items.some((n) => categoryOf(n.name) !== cat)) {
         extensionFilterSupported = false;
         console.warn('[amazon-photos-ext] 拡張子の条件が効いていないので、手元で絞り込む方式に切り替えます');
-        return searchByCategory(cat, undefined, signal);
+        return searchByCategory(cat, undefined, signal, date);
       }
       extensionFilterSupported = true;
       return page;
@@ -283,7 +335,7 @@ export async function searchByCategory(cat: Exclude<Category, 'other'>, cursor?:
   const items: DriveNode[] = [];
   let cur = cursor;
   for (let i = 0; i < FALLBACK_PAGES_PER_CALL; i++) {
-    const page = await searchPage(FILTERS.photosOnly, cur, signal);
+    const page = await searchPage(withDateFilter(FILTERS.photosOnly, date), cur, signal);
     items.push(...page.items.filter((n) => categoryOf(n.name) === cat));
     if (!page.next) return { items, truncated: page.truncated };
     cur = page.next;

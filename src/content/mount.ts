@@ -7,17 +7,25 @@ import styles from '../ui/styles.css?inline';
 
 const HOST_ID = 'amazon-photos-ext-root';
 let shadow: ShadowRoot | null = null;
+let ownHost: HTMLElement | null = null;
 let container: HTMLElement | null = null;
 
 function ensureHost(): HTMLElement {
   if (container && container.isConnected) return container;
   let host = document.getElementById(HOST_ID);
-  if (!host) {
+  // 拡張を読み込み直したあとなど、この実行で作っていないルートが残っていれば作り直す（閉じたルートには入れないため）
+  if (host && host !== ownHost) {
+    host.remove();
+    host = null;
+  }
+  if (!host || !shadow) {
     host = document.createElement('div');
     host.id = HOST_ID;
-    document.body.appendChild(host);
+    // 本番では閉じたルートにして、ページ側のスクリプトから UI に触れにくくする（確認用ページでは中を見られるよう開く）
+    shadow = host.attachShadow({ mode: import.meta.env.PROD ? 'closed' : 'open' });
+    ownHost = host;
   }
-  shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
+  if (!host.isConnected) document.body.appendChild(host);
   shadow.innerHTML = '';
   const style = document.createElement('style');
   style.textContent = styles;

@@ -28,6 +28,8 @@
 | アルバムの作成 | **形は元の画面のコードで確認、実データは未確認**：元の画面の `createAlbum()` は `POST /drive/v1/nodes` に `{ kind:'VISUAL_COLLECTION', name }` を送り、応答のノードの `id` を使う | `api/mutations.ts` の `createAlbum` |
 | アルバムへの写真の追加 | **形は元の画面のコードで確認、実データは未確認**：元の画面の `AddToAlbum` は `PATCH /drive/v1/nodes/{アルバムID}/children` に `{ op:'add', value:['所有者ID:ノードID', …] }` を 25 件ずつ、1つずつ順に送る。応答の形は未確認なので、ゴミ箱と同じく `errorMap` があればその ID を失敗にしている | `api/mutations.ts` の `addToAlbum` |
 | アルバム作成の画面 | **確認済み**：アルバム一覧の「アルバムを作成する」を押すと、URL は `/photos/all` のまま、ヘッダーが `header.selection-header` に変わり、`button[name="add-selected-to-album"]`（文言「アルバムを作成する」）が出る。アルバムの画面は `/photos/album/{アルバムID}` | `ALBUM_SELECT_MODE`、`PAGE_URLS.albumUrl` |
+| アルバムへの追加の画面 | **確認済み**：アルバムの画面の「写真を追加」を押すと、URL は `/photos/all` のまま、同じ `button[name="add-selected-to-album"]` の文言が「アルバムに追加」になり、`header.selection-header` に「写真とビデオを「{アルバム名}」に追加」と出る。アルバムIDは画面の DOM にも URL にも出ない | `ALBUM_SELECT_MODE.addLabel` / `addTitlePattern`。IDは直前に開いた `/photos/album/{ID}` から取り、`GET /nodes/{ID}` の `kind` と名前で確かめる |
+| 撮影日（年・月）の絞り込み | **確認済み**：元の画面は `filters=type:(PHOTOS OR VIDEOS) AND timeYear:(2025) AND timeMonth:(10)` と `timeZone=Asia/Tokyo` を送る。`groupByForTime=month` を付けると `aggregations.time` に `{ match:'YYYY-MM', count }` がライブラリ全体ぶん返る（`1000-01` は撮影日なし）。拡張子の条件と組み合わせた件数は、拡張子の条件自体が 400 になるため取れない | `FILTERS.year` / `month`、`SEARCH_PARAMS.timeZone`、`client.ts` の `getTimeBuckets` |
 | 移動先に同じ名前があるとき | **判断の仕方は確認済み**：元の画面は、失敗した応答の本文の `code` が `NAME_ALREADY_EXISTS` なら同名衝突として扱う（状態コードは見ていない）。拡張も `code` で判断し、本文が読めないときだけ 409 で判断する。実際に衝突させたときの状態コードは未確認 | `api/mutations.ts` の `isNameConflict` |
 | フォルダのゴミ箱 | 未確認：`recurse:'true'` で中身ごと入る前提。保持期間も未確認 | — |
 | 削除・移動後の元の画面 | 未確認：自動では更新されない前提で「元の画面を再読み込み」ボタンを出す | `ui/LibraryView.tsx` |

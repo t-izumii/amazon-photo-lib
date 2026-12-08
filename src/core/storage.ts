@@ -80,4 +80,6 @@ export const KEYS = {
   thumbSize: 'thumbSize',
   recentDestinations: 'recentDestinations',
   oplog: 'oplog',
+  /** 写真タブのペア絞り込み用の名前の索引（RAW / JPG の拡張子を除いた名前） */
+  nameIndex: 'nameIndex',
 } as const;

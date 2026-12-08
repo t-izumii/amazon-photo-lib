@@ -55,7 +55,15 @@ export function seed(): void {
     if (i % 60 === 0) photo(`MOV_${i}.mp4`, trip.id, d, 120_000_000);
   }
   for (let i = 1; i <= 30; i++) photo(`family_${i}.jpg`, family.id, new Date(2023, i % 12, 1), 4_000_000);
+
+  // 既存のアルバム（「写真を追加」の確認用）
+  const album = add(MOCK_ALBUM_NAME, 'FOLDER', null, { kind: 'VISUAL_COLLECTION', createdDate: '2025-10-18T09:00:00Z' });
+  albums.set(album.id, []);
+  mockAlbumId = album.id;
 }
+
+export const MOCK_ALBUM_NAME = 'テスト用アルバム';
+export let mockAlbumId = '';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -104,8 +112,22 @@ export async function mockFetch(input: string, init?: RequestInit): Promise<Resp
     }
     const year = /timeYear:\((\d+)\)/.exec(f);
     if (year) all = all.filter((n) => !!n.contentProperties?.contentDate && new Date(n.contentProperties.contentDate).getFullYear() === Number(year[1]));
+    const month = /timeMonth:\((\d+)\)/.exec(f);
+    if (month) all = all.filter((n) => !!n.contentProperties?.contentDate && new Date(n.contentProperties.contentDate).getMonth() + 1 === Number(month[1]));
     all.sort((a, b) => (b.contentProperties?.contentDate ?? '').localeCompare(a.contentProperties?.contentDate ?? ''));
-    return json(page(all, u));
+    const res = page(all, u) as Record<string, unknown>;
+    if (u.searchParams.get('groupByForTime') === 'month') {
+      // 実際のサーバーと同じく、古い順の 'YYYY-MM' と件数。撮影日なしは '1000-01'
+      const byMonth = new Map<string, number>();
+      for (const n of all) {
+        const iso = n.contentProperties?.contentDate;
+        const d = iso ? new Date(iso) : null;
+        const k = d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` : '1000-01';
+        byMonth.set(k, (byMonth.get(k) ?? 0) + 1);
+      }
+      res.aggregations = { time: [...byMonth].sort((x, y) => x[0].localeCompare(y[0])).map(([match, count]) => ({ match, count })) };
+    }
+    return json(res);
   }
   if (method === 'PATCH' && path === '/trash') {
     // 実際のサーバーと同じく、対象がなくても 202 を返し、失敗は errorMap に入れる

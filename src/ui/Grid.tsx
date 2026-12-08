@@ -4,12 +4,15 @@
  * - 下端に近づいたら onEndReached で続きを読む
  * - 矢印キーで移動、Enter・クリックで全画面プレビュー、Space で選択、Cmd/Ctrl+A ですべて選択
  * - 正方形に切り抜かず、元の縦横比のまま行の高さをそろえて並べる（フォルダカードは縦横比1の正方形）
+ * - チェックを押したまま動かすと、押した位置から今の位置までを表示順でまとめて選ぶ（端に近づくと自動でスクロール）。
+ *   選択中は写真の上から始めてもよい（フォルダ画面はドラッグで移動するため、チェックからだけ）
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { DriveNode } from '../api/types';
 import { isFolder } from '../api/types';
 import { aspectOf } from '../core/format';
 import { buildJustifiedRows, GAP, HEADER_HEIGHT, rowOffsets, verticalNeighbor, visibleRange, type Section } from '../core/layout';
+import { paintRange } from '../core/selection';
 import { CategoryBadge, ThumbImage } from './Thumb';
 
 export const DRAG_MIME = 'application/x-amazon-photos-ext-ids';
@@ -22,6 +25,10 @@ export interface GridProps {
   selected: ReadonlySet<string>;
   pairedIds: ReadonlySet<string>;
   onToggle: (id: string, shift: boolean) => void;
+  /** 見出し（日付など）のチェックで、そのまとまりをまとめて選ぶ・外す */
+  onToggleSection?: (ids: string[]) => void;
+  /** ドラッグでの範囲選択。選択全体と、起点のIDを渡す */
+  onPaintSelect?: (ids: Set<string>, anchorId: string) => void;
   onSelectAll: () => void;
   onClearSelection: () => void;
   onOpen: (node: DriveNode) => void;
@@ -34,7 +41,36 @@ export interface GridProps {
   resetKey?: string;
 }
 
+/** ドロップされたデータから ID の一覧を取り出す（形が違えば空） */
+export function parseDraggedIds(raw: string | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const v: unknown = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 const SCROLL_IDLE_MS = 100;
+/** これだけ動いたらドラッグでの範囲選択とみなす（それまではふつうのクリック） */
+const PAINT_THRESHOLD = 6;
+/** 上下の端からこの距離に入ったら自動でスクロールする */
+const AUTO_SCROLL_EDGE = 56;
+const AUTO_SCROLL_MAX = 28;
+
+interface Paint {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  anchor: number;
+  last: number;
+  add: boolean;
+  base: ReadonlySet<string>;
+  active: boolean;
+}
 
 export function Grid(props: GridProps) {
   const { sections, tile, selected, pairedIds, onToggle, onOpen, onEndReached, onDropToFolder } = props;
@@ -47,6 +83,10 @@ export function Grid(props: GridProps) {
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const idleTimer = useRef<number | undefined>(undefined);
   const focusAfterRender = useRef(false);
+  const [painting, setPainting] = useState(false);
+  const paint = useRef<Paint | null>(null);
+  const suppressClick = useRef(false);
+  const autoScrollFrame = useRef<number | undefined>(undefined);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -148,6 +188,126 @@ export function Grid(props: GridProps) {
     }
   };
 
+  // ---------------------------------------------------------- ドラッグでの範囲選択
+
+  // 自動スクロールの間に続きが読み込まれても、最新の並びで計算する
+  const live = useRef({ flat, onPaintSelect: props.onPaintSelect });
+  live.current = { flat, onPaintSelect: props.onPaintSelect };
+
+  const indexAt = (x: number, y: number): number => {
+    const root = scrollRef.current?.getRootNode() as Document | ShadowRoot | undefined;
+    const el = root?.elementFromPoint?.(x, y) ?? null;
+    const tile = el?.closest<HTMLElement>('[data-index]');
+    return tile && scrollRef.current?.contains(tile) ? Number(tile.dataset.index) : -1;
+  };
+
+  const updatePaint = () => {
+    const p = paint.current;
+    const { flat: list, onPaintSelect } = live.current;
+    if (!p?.active || !onPaintSelect) return;
+    const i = indexAt(p.x, p.y);
+    // すき間や見出しの上では、直前のマスのまま
+    if (i >= 0) p.last = i;
+    const anchorNode = list[p.anchor];
+    if (!anchorNode) return;
+    onPaintSelect(paintRange(p.base, list.map((n) => n.id), p.anchor, p.last, p.add), anchorNode.id);
+  };
+
+  const stopAutoScroll = () => {
+    if (autoScrollFrame.current !== undefined) cancelAnimationFrame(autoScrollFrame.current);
+    autoScrollFrame.current = undefined;
+  };
+
+  const autoScrollStep = () => {
+    autoScrollFrame.current = undefined;
+    const el = scrollRef.current;
+    const p = paint.current;
+    if (!el || !p?.active) return;
+    const rect = el.getBoundingClientRect();
+    let dy = 0;
+    if (p.y < rect.top + AUTO_SCROLL_EDGE) dy = -Math.ceil(((rect.top + AUTO_SCROLL_EDGE - p.y) / AUTO_SCROLL_EDGE) * AUTO_SCROLL_MAX);
+    else if (p.y > rect.bottom - AUTO_SCROLL_EDGE) dy = Math.ceil(((p.y - (rect.bottom - AUTO_SCROLL_EDGE)) / AUTO_SCROLL_EDGE) * AUTO_SCROLL_MAX);
+    if (dy === 0) return;
+    el.scrollTop += Math.max(-AUTO_SCROLL_MAX, Math.min(AUTO_SCROLL_MAX, dy));
+    updatePaint();
+    autoScrollFrame.current = requestAnimationFrame(autoScrollStep);
+  };
+
+  const endPaint = () => {
+    const p = paint.current;
+    paint.current = null;
+    stopAutoScroll();
+    if (!p?.active) return;
+    setPainting(false);
+    // 指を離したあとのクリックで、起点のマスが切り替わったり全画面プレビューが開いたりしないように
+    suppressClick.current = true;
+    window.setTimeout(() => (suppressClick.current = false), 0);
+  };
+
+  // グリッドの外で指を離した・ウィンドウから離れたときも、範囲選択を終える
+  useEffect(() => {
+    const end = () => paint.current && endPaint();
+    window.addEventListener('pointerup', end, true);
+    window.addEventListener('pointercancel', end, true);
+    window.addEventListener('blur', end);
+    return () => {
+      window.removeEventListener('pointerup', end, true);
+      window.removeEventListener('pointercancel', end, true);
+      window.removeEventListener('blur', end);
+      stopAutoScroll();
+    };
+  }, []);
+
+  const onPointerDown = (e: PointerEvent) => {
+    if (e.button !== 0 || !props.onPaintSelect) return;
+    const target = e.target as HTMLElement;
+    const tile = target.closest<HTMLElement>('[data-index]');
+    if (!tile) return;
+    const onCheck = target.classList.contains('ap-check');
+    if (!onCheck && (selected.size === 0 || onDropToFolder)) return;
+    const index = Number(tile.dataset.index);
+    const node = flat[index];
+    if (!node) return;
+    paint.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      x: e.clientX,
+      y: e.clientY,
+      anchor: index,
+      last: index,
+      add: !selected.has(node.id),
+      base: selected,
+      active: false,
+    };
+  };
+
+  const onPointerMove = (e: PointerEvent) => {
+    const p = paint.current;
+    if (!p || e.pointerId !== p.pointerId) return;
+    // ボタンを離したあとの動き（離したことを取りこぼしたとき）では続けない
+    if ((e.buttons & 1) === 0) {
+      endPaint();
+      return;
+    }
+    p.x = e.clientX;
+    p.y = e.clientY;
+    if (!p.active) {
+      if (Math.hypot(p.x - p.startX, p.y - p.startY) < PAINT_THRESHOLD) return;
+      p.active = true;
+      setPainting(true);
+      try {
+        // 外に出ても動きを受け取れるように（取れなくても範囲選択は続ける）
+        scrollRef.current?.setPointerCapture(e.pointerId);
+      } catch {
+        /* 何もしない */
+      }
+    }
+    e.preventDefault();
+    updatePaint();
+    if (autoScrollFrame.current === undefined) autoScrollFrame.current = requestAnimationFrame(autoScrollStep);
+  };
+
   const draggedIdsFor = (node: DriveNode) => (selected.has(node.id) ? [...selected] : [node.id]);
 
   const renderTile = (node: DriveNode, index: number, w: number, h: number) => {
@@ -176,9 +336,7 @@ export function Grid(props: GridProps) {
             onDrop: (e: DragEvent) => {
               e.preventDefault();
               setDropTarget(null);
-              const raw = e.dataTransfer?.getData(DRAG_MIME);
-              if (!raw) return;
-              const ids = (JSON.parse(raw) as string[]).filter((id) => id !== node.id);
+              const ids = parseDraggedIds(e.dataTransfer?.getData(DRAG_MIME)).filter((id) => id !== node.id);
               if (ids.length) onDropToFolder(node, ids);
             },
           }
@@ -241,15 +399,53 @@ export function Grid(props: GridProps) {
   };
 
   return (
-    <div class="ap-grid-scroll" tabIndex={-1} ref={scrollRef} onScroll={onScroll} onKeyDown={onKeyDown} role="grid" aria-rowcount={rows.length}>
+    <div
+      class={`ap-grid-scroll ${painting ? 'is-painting' : ''}`}
+      tabIndex={-1}
+      ref={scrollRef}
+      onScroll={onScroll}
+      onKeyDown={onKeyDown}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endPaint}
+      onPointerCancel={endPaint}
+      onClickCapture={(e) => {
+        if (!suppressClick.current) return;
+        suppressClick.current = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      // 範囲選択を始めたら、フォルダへの移動のドラッグは始めない
+      onDragStartCapture={(e) => paint.current && e.preventDefault()}
+      role="grid"
+      aria-rowcount={rows.length}
+    >
       {rows.length === 0 && !props.loading && <p class="ap-empty">{props.emptyText ?? '表示するものがありません'}</p>}
       <div class="ap-grid-inner" style={{ height: `${totalHeight}px` }}>
         {rows.slice(start, end).map((row, i) => {
           const top = offsets[start + i];
           if (row.kind === 'header') {
+            const items = sections[row.section]?.items ?? [];
+            const on = items.filter((n) => selected.has(n.id)).length;
+            const state = on === 0 ? 'none' : on === items.length ? 'all' : 'some';
             return (
               <h3 key={row.key} class="ap-grid-header" style={{ top: `${top}px`, height: `${HEADER_HEIGHT}px` }}>
-                {row.label}
+                {props.onToggleSection ? (
+                  <button
+                    type="button"
+                    class={`ap-section-check is-${state}`}
+                    role="checkbox"
+                    aria-checked={state === 'all' ? 'true' : state === 'some' ? 'mixed' : 'false'}
+                    aria-label={`${row.label} の ${items.length} 件を${state === 'all' ? '選択解除' : 'すべて選択'}`}
+                    onClick={() => props.onToggleSection!(items.map((n) => n.id))}
+                  >
+                    <span class="ap-section-box" aria-hidden="true" />
+                    {row.label}
+                  </button>
+                ) : (
+                  row.label
+                )}
+                <span class="ap-section-count">{items.length.toLocaleString('ja-JP')} 件</span>
               </h3>
             );
           }
